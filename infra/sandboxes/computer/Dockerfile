@@ -21,6 +21,22 @@ COPY xcapture.c .
 RUN cc -O3 -fPIC -shared -Wall -Wextra -Werror -o librakazo-xcapture.so xcapture.c \
     -lX11 -lXext -lXdamage -lXfixes -lXtst -lpng
 
+# agent-browser, built from its pinned release commit with one patch: AGENT_BROWSER_NO_RUNTIME_ENABLE=1
+# keeps the CDP Runtime domain off. With it on, Chrome serializes the page's console calls for the client,
+# which pages read as automation (Error.prepareStackTrace runs for a logged error). rakazo-page-browser
+# sets the variable. Other computers keep the release binary from install-agent-browser.sh.
+FROM rust:1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS agent-browser-builder
+ARG AGENT_BROWSER_VERSION=0.41.0
+ARG AGENT_BROWSER_COMMIT=1453dd37a40c730fe00f592bc32198a896ff8747
+WORKDIR /build
+RUN git clone --depth 1 --branch "v${AGENT_BROWSER_VERSION}" https://github.com/vercel-labs/agent-browser.git . \
+  && test "$(git rev-parse HEAD)" = "$AGENT_BROWSER_COMMIT"
+COPY agent-browser-no-runtime-enable.patch /tmp/no-runtime-enable.patch
+RUN git apply /tmp/no-runtime-enable.patch \
+  && cd cli && cargo build --release --locked \
+  && install -m 755 target/release/agent-browser /build/agent-browser \
+  && /build/agent-browser --version
+
 # Google's Linux package signing key, checked by fingerprint, for BROWSER=chrome.
 # Only that key goes into the keyring apt trusts for the Google Chrome
 # repository. Other builds never contact Google; the empty file they get is
@@ -202,10 +218,9 @@ RUN set -eux; \
   tar -xzf "$archive" -C /usr/local/bin --strip-components=2 "gh_${GH_VERSION}_linux_${gh_arch}/bin/gh"; \
   rm -f "$archive"; \
   gh --version
-# The page browser drives the visible Chromium through agent-browser, pinned and checked by sha256.
-COPY --chmod=755 install-agent-browser.sh /tmp/install-agent-browser.sh
-RUN /tmp/install-agent-browser.sh /usr/local/bin && rm /tmp/install-agent-browser.sh \
-  && mkdir -p /usr/local/lib/rakazo
+# The page browser drives the visible Chromium through agent-browser, built above from its pinned commit.
+COPY --from=agent-browser-builder --chmod=755 /build/agent-browser /usr/local/bin/agent-browser
+RUN mkdir -p /usr/local/lib/rakazo
 ENV DISPLAY=:1
 ENV HOME=/home/rakazo
 # Keep UTF-8 explicit (an empty LANG broke non-ASCII file handling in the

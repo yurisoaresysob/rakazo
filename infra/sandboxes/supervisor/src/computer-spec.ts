@@ -45,6 +45,7 @@ export const COMPUTER_IMAGE_CONTEXT_FILES = [
   "rakazo-page-browser",
   "page_secrets.py",
   "install-agent-browser.sh",
+  "agent-browser-no-runtime-enable.patch",
   "rakazo-browser.desktop",
   "mimeapps.list",
   "browser-policy.json",

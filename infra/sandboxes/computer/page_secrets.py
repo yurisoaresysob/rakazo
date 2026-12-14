@@ -100,7 +100,6 @@ class CdpClient:
         self._next_id = 1
         self.context_id: int | None = None
         self._pending: dict[int, dict[str, Any] | None] = {}
-        self._contexts: dict[int, dict[str, Any]] = {}
         # Navigations to another document started or committed in each frame, per CDP session.
         self._navigations: dict[tuple[Any, str], int] = {}
         self._frame_sessions: dict[str, Any] = {}
@@ -240,15 +239,7 @@ class CdpClient:
         method = message.get("method")
         params = message.get("params") or {}
         session_id = message.get("sessionId")
-        if method == "Runtime.executionContextCreated":
-            context = params.get("context")
-            if isinstance(context, dict) and isinstance(context.get("id"), int):
-                self._contexts[context["id"]] = {**context, "_sessionId": session_id}
-        elif method == "Runtime.executionContextDestroyed":
-            self._contexts.pop(params.get("executionContextId"), None)
-        elif method == "Runtime.executionContextsCleared":
-            self._contexts = {cid: ctx for cid, ctx in self._contexts.items() if ctx.get("_sessionId") != session_id}
-        elif method in NAVIGATION_EVENTS:
+        if method in NAVIGATION_EVENTS:
             frame_id = params.get("frameId") or (params.get("frame") or {}).get("id")
             if not isinstance(frame_id, str) or params.get("disposition", "currentTab") != "currentTab":
                 return
@@ -267,14 +258,6 @@ class CdpClient:
 
     def navigations(self, session_id: str, frame_id: str) -> int:
         return self._navigations.get((session_id, frame_id), 0) + self._skipped_navigations
-
-    def find_world_context(self, world_name: str, frame_id: str, session_id: str) -> int | None:
-        for context_id, context in self._contexts.items():
-            aux = context.get("auxData") or {}
-            if (context.get("name") == world_name and context.get("_sessionId") == session_id
-                    and isinstance(aux, dict) and aux.get("frameId") == frame_id and aux.get("isDefault") is False):
-                return context_id
-        return None
 
     def call(self, method: str, params: dict[str, Any] | None = None, *, session_id: str | None = None,
              timeout_s: float = 10.0) -> dict[str, Any]:
@@ -599,14 +582,17 @@ def call_with(client: CdpClient, session_id: str, world: int, function: str, *va
 
 
 def world_in(client: CdpClient, session_id: str, frame_id: str) -> int:
-    """An isolated world bound to this frame and CDP session, never a page-owned context of the same name."""
-    client.call("Runtime.enable", session_id=session_id)
-    existing = client.find_world_context(WORLD_NAME, frame_id, session_id)
-    if existing is None:
-        existing = client.call("Page.createIsolatedWorld", {"frameId": frame_id, "worldName": WORLD_NAME},
-                               session_id=session_id)["executionContextId"]
-    eval_json(client, session_id, EVAL_HELPERS, context_id=existing)
-    return existing
+    """A new isolated world bound to this frame and CDP session, never a page-owned context of the same name.
+
+    Runtime.enable is never sent: with the Runtime domain on, Chrome serializes the page's console calls for
+    the client, and a page sees that (Error.prepareStackTrace runs for a logged error), which is how sites
+    detect CDP automation. The world comes straight from Page.createIsolatedWorld instead of being looked up
+    among announced contexts; the helpers keep no state in it, so a fresh world each time is equivalent.
+    """
+    world = client.call("Page.createIsolatedWorld", {"frameId": frame_id, "worldName": WORLD_NAME},
+                        session_id=session_id)["executionContextId"]
+    eval_json(client, session_id, EVAL_HELPERS, context_id=world)
+    return world
 
 
 def main_frame(client: CdpClient, session_id: str) -> dict[str, Any]:

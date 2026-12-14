@@ -383,6 +383,9 @@ class AgentBrowser:
             # Dialogs are the person's and the page's to answer, as on the screen; see PageBrowser.dialog_result.
             "AGENT_BROWSER_NO_AUTO_DIALOG": "1",
             "AGENT_BROWSER_NO_WEBMCP": "1",
+            # Never the Runtime domain: with it on, Chrome serializes the page's console calls for the
+            # client, which pages detect as CDP automation. Needs the patched build (install-agent-browser.sh).
+            "AGENT_BROWSER_NO_RUNTIME_ENABLE": "1",
         })
 
     def batch(self, commands: list[list[str]], *, timeout: float = 20.0, bail: bool = True) -> list[Any]:

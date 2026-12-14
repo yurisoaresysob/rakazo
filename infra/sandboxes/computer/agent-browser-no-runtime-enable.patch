@@ -1,0 +1,86 @@
+diff --git a/cli/src/native/actions.rs b/cli/src/native/actions.rs
+index e9826d6..f1389d2 100644
+--- a/cli/src/native/actions.rs
++++ b/cli/src/native/actions.rs
+@@ -3921,9 +3921,11 @@ async fn prepare_auto_attached_session(client: &CdpClient, session_id: &str) ->
+     client
+         .send_command_no_params("Page.enable", Some(session_id))
+         .await?;
+-    client
+-        .send_command_no_params("Runtime.enable", Some(session_id))
+-        .await?;
++    if super::browser::runtime_enable_allowed() {
++        client
++            .send_command_no_params("Runtime.enable", Some(session_id))
++            .await?;
++    }
+     client
+         .send_command_no_params("Network.enable", Some(session_id))
+         .await?;
+diff --git a/cli/src/native/browser.rs b/cli/src/native/browser.rs
+index b8d6bbb..3a36a9e 100644
+--- a/cli/src/native/browser.rs
++++ b/cli/src/native/browser.rs
+@@ -563,6 +563,13 @@ const OBSCURA_TARGET_INIT_TIMEOUT: Duration = Duration::from_secs(10);
+ const CDP_PORT_WAIT: Duration = Duration::from_secs(2);
+ const CDP_PORT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+ 
++/// Rakazo patch: with AGENT_BROWSER_NO_RUNTIME_ENABLE=1 the Runtime domain is never enabled, so pages
++/// cannot see CDP through console serialization (Error.prepareStackTrace / stack getters). Console and
++/// page error capture stop; Runtime.evaluate and callFunctionOn keep working without it.
++pub(crate) fn runtime_enable_allowed() -> bool {
++    std::env::var("AGENT_BROWSER_NO_RUNTIME_ENABLE").as_deref() != Ok("1")
++}
++
+ impl BrowserManager {
+     #[cfg(test)]
+     pub(super) fn owns_obscura_process(&self) -> bool {
+@@ -976,9 +983,11 @@ impl BrowserManager {
+         self.client
+             .send_command_no_params("Page.enable", Some(session_id))
+             .await?;
+-        self.client
+-            .send_command_no_params("Runtime.enable", Some(session_id))
+-            .await?;
++        if runtime_enable_allowed() {
++            self.client
++                .send_command_no_params("Runtime.enable", Some(session_id))
++                .await?;
++        }
+         self.client
+             .send_command_no_params("Network.enable", Some(session_id))
+             .await?;
+@@ -1249,9 +1258,11 @@ impl BrowserManager {
+         self.client
+             .send_command_no_params("Page.enable", None)
+             .await?;
+-        self.client
+-            .send_command_no_params("Runtime.enable", None)
+-            .await?;
++        if runtime_enable_allowed() {
++            self.client
++                .send_command_no_params("Runtime.enable", None)
++                .await?;
++        }
+         let _ = self
+             .client
+             .send_command_no_params("Runtime.runIfWaitingForDebugger", None)
+diff --git a/cli/src/native/state.rs b/cli/src/native/state.rs
+index b5d0fa2..a9d399f 100644
+--- a/cli/src/native/state.rs
++++ b/cli/src/native/state.rs
+@@ -163,9 +163,11 @@ async fn collect_storage_in_target(
+     client
+         .send_command_no_params("Page.enable", Some(temp_session))
+         .await?;
+-    client
+-        .send_command_no_params("Runtime.enable", Some(temp_session))
+-        .await?;
++    if super::browser::runtime_enable_allowed() {
++        client
++            .send_command_no_params("Runtime.enable", Some(temp_session))
++            .await?;
++    }
+ 
+     // Blank HTML response body, pre-encoded to avoid repeated base64 work per request
+     let blank_html_b64 = base64::engine::general_purpose::STANDARD.encode("<html></html>");
